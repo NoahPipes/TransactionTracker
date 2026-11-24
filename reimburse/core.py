@@ -1,13 +1,17 @@
 """The actual workflow: sync → ask → record → write to Excel."""
 import html
 import logging
+import time
 from datetime import date, datetime, timedelta
 
-from . import categorize, config, plaid_api, storage, telegram
+from . import categorize, config, db, excel, plaid_api, storage, telegram
 
 log = logging.getLogger("reimburse")
 
-EMOJI = {"Gas": "⛽", "Food": "🍔"}
+EMOJI = {"Gas": "⛽", "Food": "🍔", "Other": "📦"}
+CATEGORY_BUTTONS = {"gas": "Gas", "food": "Food", "other": "Other"}
+# After you tap ❌, the purchase can still be changed for this long before it's saved to the log.
+UNDO_WINDOW_MIN = 15
 
 
 # ---------- Plaid sync ----------
@@ -98,8 +102,9 @@ def _describe(conn, row):
 def _buttons(row):
     g = categorize.guess(row["pfc_primary"], row["pfc_detailed"])
     gas, food = ("⛽ Gas", f"gas:{row['id']}"), ("🍔 Food", f"food:{row['id']}")
+    other = ("📦 Other", f"other:{row['id']}")
     first = [food, gas] if g == "Food" else [gas, food]
-    return [first, [("❌ Not reimbursable", f"no:{row['id']}")]]
+    return [first + [other], [("❌ Not reimbursable", f"no:{row['id']}")]]
 
 
 def ask_new(conn):
@@ -131,21 +136,25 @@ def handle_callback(conn, cb):
     if row["in_excel"]:
         telegram.answer_callback(cb["id"], "Already in the sheet — edit it there.")
         return
+    if row["no_logged"]:
+        telegram.answer_callback(cb["id"], "Already saved to your Not Reimbursed log — edit it there.")
+        return
     if action == "undo":
-        conn.execute("UPDATE txns SET status='asked', category=NULL WHERE id=?", (row["id"],))
+        conn.execute("UPDATE txns SET status='asked', category=NULL, answered_at=NULL WHERE id=?", (row["id"],))
         conn.commit()
         _safe_edit(row["tg_message_id"], f"{_describe(conn, row)}\n\nAsk Mom &amp; Dad to reimburse?",
                    _buttons(row))
         telegram.answer_callback(cb["id"])
         return
     if action == "no":
-        conn.execute("UPDATE txns SET status='no', category=NULL WHERE id=?", (row["id"],))
+        conn.execute("UPDATE txns SET status='no', category=NULL, answered_at=datetime('now') WHERE id=?",
+                     (row["id"],))
         conn.commit()
         _safe_edit(row["tg_message_id"], f"{_describe(conn, row)}\n❌ Not reimbursable",
                    [[("↩️ Change", f"undo:{row['id']}")]])
         telegram.answer_callback(cb["id"], "Skipped")
         return
-    cat = {"gas": "Gas", "food": "Food"}[action]
+    cat = CATEGORY_BUTTONS[action]
     conn.execute("UPDATE txns SET status='yes', category=? WHERE id=?", (cat, row["id"]))
     conn.commit()
     telegram.answer_callback(cb["id"], f"{cat} ✓")
@@ -161,32 +170,87 @@ def _safe_edit(message_id, text, buttons=None):
 
 # ---------- Excel ----------
 
-def flush_excel(conn, notify_lock=True):
-    rows = conn.execute("SELECT * FROM txns WHERE status='yes' AND in_excel=0 ORDER BY date, id").fetchall()
-    if not rows:
-        return 0
-    payload = [{"date": r["date"], "merchant": r["merchant"], "category": r["category"],
-                "amount": round(r["amount"], 2), "card": _card_label(conn, r["account_id"]), "note": ""}
-               for r in rows]
+def _notify_once(conn, key, text, every_hours=None):
+    """Telegram warning that doesn't repeat every 5 minutes.
+    every_hours=None: send once, then stay quiet until the problem clears."""
+    last = db.kv_get(conn, key)
+    if last is not None and (every_hours is None or time.time() - float(last) < every_hours * 3600):
+        return
+    telegram.send(text)
+    db.kv_set(conn, key, time.time())
+
+
+def _try_save(conn, write):
+    """Runs one spreadsheet write. True if it worked; otherwise warns (sparingly) and returns False."""
     try:
-        storage.append(payload)
+        write()
+        return True
     except storage.FileLocked:
-        if notify_lock and conn.execute("SELECT value FROM kv WHERE key='lock_warned'").fetchone() is None:
-            telegram.send("📄 The spreadsheet is open somewhere, so I couldn't save. "
-                          "I'll keep trying every few minutes.")
-            conn.execute("INSERT OR REPLACE INTO kv VALUES('lock_warned','1')")
-            conn.commit()
-        return 0
+        _notify_once(conn, "warn_lock", "📄 The spreadsheet is open somewhere, so I couldn't save. "
+                                        "I'll keep trying every few minutes.")
     except Exception as e:
         log.exception("Excel write failed")
-        telegram.send(f"⚠️ Couldn't update the spreadsheet: {html.escape(str(e))[:300]}")
+        _notify_once(conn, "warn_excel", f"⚠️ Couldn't update the spreadsheet: {html.escape(str(e))[:300]}",
+                     every_hours=6)
+    return False
+
+
+def _payload(conn, r, category):
+    return {"date": r["date"], "merchant": r["merchant"], "category": category,
+            "amount": round(r["amount"], 2), "card": _card_label(conn, r["account_id"]), "note": ""}
+
+
+def flush_excel(conn):
+    """Saves approved purchases to the reimbursement sheet, and (if enabled) purchases you said no to
+    to the Not Reimbursed log once their undo window has passed. Returns how many rows were saved."""
+    yes_rows = conn.execute("SELECT * FROM txns WHERE status='yes' AND in_excel=0 ORDER BY date, id").fetchall()
+    no_rows = []
+    if config.LOG_NOT_REIMBURSED:
+        no_rows = conn.execute(
+            """SELECT * FROM txns WHERE status='no' AND no_logged=0
+               AND answered_at <= datetime('now', ?) ORDER BY date, id""",
+            (f"-{UNDO_WINDOW_MIN} minutes",)).fetchall()
+    if not yes_rows and not no_rows:
         return 0
-    conn.execute("DELETE FROM kv WHERE key='lock_warned'")
-    for r in rows:
-        conn.execute("UPDATE txns SET in_excel=1 WHERE id=?", (r["id"],))
-        _safe_edit(r["tg_message_id"], f"{_describe(conn, r)}\n{EMOJI[r['category']]} {r['category']} — added to sheet ✅")
+
+    yes_payload = [_payload(conn, r, r["category"]) for r in yes_rows]
+    no_payload = [_payload(conn, r, categorize.guess(r["pfc_primary"], r["pfc_detailed"]) or "") for r in no_rows]
+
+    def append_yes(data):
+        return excel.append_rows(data, yes_payload, config.EXCEL_COLUMNS, config.SHEET_NAME, config.DATE_FORMAT)
+
+    def append_no(data):
+        return excel.append_rows(data, no_payload, config.NO_COLUMNS, config.NO_SHEET_NAME,
+                                 config.DATE_FORMAT, create_if_missing=True)
+
+    saved_yes = saved_no = False
+    if no_rows and not config.NO_LOG_PATH:
+        # The log is a sheet in the same workbook: one download + upload, so the two never clash.
+        def both(data):
+            return append_no(append_yes(data) if yes_rows else data)
+        saved_yes = saved_no = _try_save(conn, lambda: storage.modify(both))
+        saved_yes = saved_yes and bool(yes_rows)
+    else:
+        if yes_rows:
+            saved_yes = _try_save(conn, lambda: storage.modify(append_yes))
+        if no_rows:  # separate file
+            saved_no = _try_save(conn, lambda: storage.modify(
+                append_no, path=config.NO_LOG_PATH, new_columns=config.NO_COLUMNS,
+                new_title=config.NO_SHEET_NAME))
+
+    if (saved_yes or not yes_rows) and (saved_no or not no_rows):
+        conn.execute("DELETE FROM kv WHERE key IN ('warn_lock','warn_excel','lock_warned')")
+    if saved_yes:
+        for r in yes_rows:
+            conn.execute("UPDATE txns SET in_excel=1 WHERE id=?", (r["id"],))
+            _safe_edit(r["tg_message_id"],
+                       f"{_describe(conn, r)}\n{EMOJI[r['category']]} {r['category']} — added to sheet ✅")
+    if saved_no:
+        for r in no_rows:
+            conn.execute("UPDATE txns SET no_logged=1 WHERE id=?", (r["id"],))
+            _safe_edit(r["tg_message_id"], f"{_describe(conn, r)}\n❌ Not reimbursable — saved to your log")
     conn.commit()
-    return len(rows)
+    return (len(yes_rows) if saved_yes else 0) + (len(no_rows) if saved_no else 0)
 
 
 # ---------- Commands ----------

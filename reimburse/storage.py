@@ -55,45 +55,55 @@ def _token():
     return result["access_token"]
 
 
-def _item_url():
-    return f"{GRAPH}/me/drive/root:/{quote(config.ONEDRIVE_PATH)}:"
+def main_path():
+    return config.LOCAL_XLSX if config.EXCEL_MODE == "local" else config.ONEDRIVE_PATH
+
+
+def _item_url(path):
+    return f"{GRAPH}/me/drive/root:/{quote(path)}:"
 
 
 # ---------- public API ----------
 
-def download():
-    """Returns (bytes, etag)."""
+def download(path=None, new_columns=None, new_title="Reimbursements"):
+    """Returns (bytes, etag) for the workbook at `path` (default: the main reimbursement sheet).
+    If the file doesn't exist yet and `new_columns` is given, a fresh empty workbook is returned."""
+    path = path or main_path()
     if config.EXCEL_MODE == "local":
-        p = Path(config.LOCAL_XLSX)
+        p = Path(path)
         if not p.exists():
-            p.write_bytes(excel.new_workbook_bytes(config.EXCEL_COLUMNS))
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(excel.new_workbook_bytes(new_columns or config.EXCEL_COLUMNS, new_title))
         return p.read_bytes(), None
     h = {"Authorization": f"Bearer {_token()}"}
-    meta = requests.get(_item_url(), headers=h, timeout=30)
+    meta = requests.get(_item_url(path), headers=h, timeout=30)
     if meta.status_code == 404:
-        raise RuntimeError(f"Couldn't find '{config.ONEDRIVE_PATH}' in your OneDrive.")
+        if new_columns:
+            return excel.new_workbook_bytes(new_columns, new_title), None
+        raise RuntimeError(f"Couldn't find '{path}' in your OneDrive.")
     meta.raise_for_status()
     etag = meta.json()["eTag"]
-    r = requests.get(_item_url() + "/content", headers=h, timeout=60)
+    r = requests.get(_item_url(path) + "/content", headers=h, timeout=60)
     r.raise_for_status()
     return r.content, etag
 
 
-def upload(data, etag):
+def upload(data, etag, path=None):
+    path = path or main_path()
     if config.EXCEL_MODE == "local":
-        Path(config.LOCAL_XLSX).write_bytes(data)
+        Path(path).write_bytes(data)
         return
     h = {"Authorization": f"Bearer {_token()}",
          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
     if etag:
         h["If-Match"] = etag  # don't clobber edits made since we downloaded
-    r = requests.put(_item_url() + "/content", headers=h, data=data, timeout=60)
+    r = requests.put(_item_url(path) + "/content", headers=h, data=data, timeout=60)
     if r.status_code in (409, 412, 423):
         raise FileLocked(r.text[:200])
     r.raise_for_status()
 
 
-def append(rows):
-    data, etag = download()
-    new = excel.append_rows(data, rows, config.EXCEL_COLUMNS, config.SHEET_NAME, config.DATE_FORMAT)
-    upload(new, etag)
+def modify(transform, path=None, new_columns=None, new_title="Reimbursements"):
+    """Download a workbook, run transform(bytes) -> bytes on it, upload the result."""
+    data, etag = download(path, new_columns, new_title)
+    upload(transform(data), etag, path)

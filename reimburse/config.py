@@ -34,6 +34,14 @@ SHEET_NAME = _get("SHEET_NAME", "")  # blank = first sheet
 EXCEL_COLUMNS = [c.strip() for c in _get("EXCEL_COLUMNS", "date,merchant,category,amount,card").split(",")]
 DATE_FORMAT = _get("DATE_FORMAT", "m/d/yyyy")
 
+# --- Log of purchases you tap "Not reimbursable" on (for your own records) ---
+LOG_NOT_REIMBURSED = _get("LOG_NOT_REIMBURSED", "yes").lower() in ("1", "true", "yes", "on")
+# Blank = a separate sheet inside the same workbook as the reimbursements.
+# Set a path (OneDrive path, or a local path if EXCEL_MODE=local) to keep it in its own file instead.
+NO_LOG_PATH = _get("NO_LOG_PATH", "")
+NO_SHEET_NAME = _get("NO_SHEET_NAME", "Not Reimbursed") or "Not Reimbursed"  # never blank: blank would mean "first sheet"
+NO_COLUMNS = [c.strip() for c in _get("NO_COLUMNS", "date,merchant,amount,card").split(",")]
+
 # --- Behavior ---
 SYNC_MINUTES = int(_get("SYNC_MINUTES", "60"))
 INITIAL_LOOKBACK_DAYS = int(_get("INITIAL_LOOKBACK_DAYS", "7"))

@@ -60,4 +60,13 @@ journalctl -u reimburse -f
 ## Day-to-day
 - Telegram: `/total`, `/pending`, `/sync`, `/sheet`
 - Bank asks you to log in again: run `python link.py` and click **Re-connect**
-- Update the code: `git pull && sudo systemctl restart reimburse`
+- Update the code on the Pi:
+  ```bash
+  cd ~/TransactionTracker
+  git pull
+  sudo systemctl restart reimburse
+  journalctl -u reimburse -n 20      # should end with the bot running, no errors
+  ```
+  Your `.env`, database and logins aren't touched by this, and an older `data.sqlite3` upgrades itself.
+- Tapped ❌ by mistake? Press **↩️ Change** within 15 minutes. After that it's in the Not Reimbursed log, so edit it there.
+- Want the Not Reimbursed log kept out of the file your parents get? Set `NO_LOG_PATH` in `.env` (see README), then restart.

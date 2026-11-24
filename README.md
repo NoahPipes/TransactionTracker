@@ -10,12 +10,15 @@ Nov 18 · Discover it ••1234
 Looks like: ⛽ Gas
 
 Ask Mom & Dad to reimburse?
-[ ⛽ Gas ] [ 🍔 Food ]
+[ ⛽ Gas ] [ 🍔 Food ] [ 📦 Other ]
 [ ❌ Not reimbursable ]
 ```
 
-Tapping Gas or Food adds a row (Date | Description | Category | Amount | Card) to your Excel file on OneDrive.
-Tapping ❌ gives you a "↩️ Change" button in case you mis-tapped.
+Tapping Gas, Food or Other adds a row (Date | Description | Category | Amount | Card) to your Excel file on OneDrive.
+Use **Other** for anything else your parents agree to cover; the merchant name goes in the Description column.
+
+Tapping ❌ keeps it off the reimbursement sheet and gives you a "↩️ Change" button in case you mis-tapped.
+After 15 minutes the purchase is saved to a **Not Reimbursed** log (see below), and the button goes away.
 
 The bot skips refunds, card payments and transfers on its own. It also waits until a charge has
 **posted**, not while it's pending, because restaurant tips and gas-pump holds change the amount.
@@ -51,7 +54,7 @@ nano .env        # you'll fill this in over the next steps
 ### 4. Link a test card (sandbox)
 On the Pi, run `python link.py`. On your laptop, run:
 ```bash
-ssh -L 8080:localhost:8080 pi@<pi-address>
+ssh -L 8080:localhost:8080 noahpipes@<pi-address>
 ```
 Then open **http://localhost:8080**, click **Link a credit card**, pick any bank, and log in with `user_good` / `pass_good`.
 (The SSH tunnel keeps the page private, and banks' login pop-ups need `localhost`.)
@@ -98,3 +101,11 @@ On its first real sync, it only asks about the last 7 days (`INITIAL_LOOKBACK_DA
 - **Bank login expired:** the bot messages you. Run `link.py` and click **Re-connect** next to that bank.
 - Secrets live in `.env`, `data.sqlite3` (Plaid tokens) and `ms_token_cache.json` on the Pi. Don't commit them anywhere.
 - To ask only about likely gas and food purchases instead of everything, set `ASK_MODE=likely`.
+  Keep `ASK_MODE=all` if you want to use **Other**, since purchases that don't look like gas or food are otherwise never asked about.
+
+## The Not Reimbursed log
+Purchases you tap ❌ on are saved for your own records, with Date | Description | Amount | Card (`NO_COLUMNS` changes that).
+**By default this is a second sheet (tab) called "Not Reimbursed" inside the same Excel file, so your parents will see it if you send them the whole file.**
+To keep it private, put it in its own file instead by setting `NO_LOG_PATH` in `.env`, for example `NO_LOG_PATH=Documents/My Not Reimbursed.xlsx`
+(a path in your OneDrive, or a path on the Pi if `EXCEL_MODE=local`). The file is created the first time it's needed.
+Set `LOG_NOT_REIMBURSED=no` to turn the log off. Purchases you rejected before this feature existed aren't added to it.

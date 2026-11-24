@@ -4,19 +4,28 @@ from io import BytesIO
 from copy import copy
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter, range_boundaries
 
 HEADERS = {"date": "Date", "merchant": "Description", "category": "Category",
            "amount": "Amount", "card": "Card", "note": "Note"}
+WIDTHS = {"date": 12, "merchant": 30, "category": 12, "amount": 11, "card": 26, "note": 30}
 
 
-def new_workbook_bytes(columns):
+def _write_headers(ws, columns):
+    """Header row for a brand-new sheet (existing sheets keep whatever headers they have)."""
+    for i, key in enumerate(columns, 1):
+        if key == "-":
+            continue
+        ws.cell(1, i, HEADERS.get(key, key.title())).font = Font(bold=True)
+        ws.column_dimensions[get_column_letter(i)].width = WIDTHS.get(key, 14)
+
+
+def new_workbook_bytes(columns, title="Reimbursements"):
     wb = Workbook()
     ws = wb.active
-    ws.title = "Reimbursements"
-    for i, key in enumerate(columns, 1):
-        if key != "-":
-            ws.cell(1, i, HEADERS.get(key, key.title()))
+    ws.title = title
+    _write_headers(ws, columns)
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -29,10 +38,15 @@ def _last_row(ws, ncols):
     return 0
 
 
-def append_rows(xlsx_bytes, rows, columns, sheet_name="", date_format="m/d/yyyy"):
-    """rows: list of dicts with keys date (YYYY-MM-DD), merchant, category, amount, card, note."""
+def append_rows(xlsx_bytes, rows, columns, sheet_name="", date_format="m/d/yyyy", create_if_missing=False):
+    """rows: list of dicts with keys date (YYYY-MM-DD), merchant, category, amount, card, note.
+    create_if_missing: add the named sheet (with a header row) if the workbook doesn't have it yet."""
     wb = load_workbook(BytesIO(xlsx_bytes))
-    ws = wb[sheet_name] if sheet_name else wb.worksheets[0]
+    if sheet_name and sheet_name not in wb.sheetnames and create_if_missing:
+        ws = wb.create_sheet(sheet_name)  # added at the end, so the first sheet stays the first sheet
+        _write_headers(ws, columns)
+    else:
+        ws = wb[sheet_name] if sheet_name else wb.worksheets[0]
     ncols = len(columns)
     last = _last_row(ws, ncols)
     template = last if last > 1 else None  # copy formatting from the previous data row
