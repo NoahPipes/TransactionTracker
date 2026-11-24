@@ -1,0 +1,14 @@
+[Unit]
+Description=Reimburse Bot (credit card → parents spreadsheet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=noahpipes
+WorkingDirectory=/home/noahpipes/TransactionTracker
+ExecStart=/home/noahpipes/TransactionTracker/venv/bin/python run.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

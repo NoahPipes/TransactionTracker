@@ -1,0 +1,10 @@
+# Secrets and personal data — never commit
+.env
+*.sqlite3
+ms_token_cache.json
+*.xlsx
+
+# Python
+__pycache__/
+*.pyc
+venv/
