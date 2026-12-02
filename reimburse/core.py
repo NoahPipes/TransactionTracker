@@ -112,7 +112,7 @@ def ask_new(conn):
     for row in rows:
         g = categorize.guess(row["pfc_primary"], row["pfc_detailed"])
         hint = f"\nLooks like: {EMOJI[g]} {g}" if g else ""
-        msg = telegram.send(f"{_describe(conn, row)}{hint}\n\nAsk Mom &amp; Dad to reimburse?",
+        msg = telegram.send(f"{_describe(conn, row)}{hint}\n\nSubmit for reimbursement?",
                             _buttons(row))
         conn.execute("UPDATE txns SET status='asked', tg_message_id=? WHERE id=?",
                      (msg["message_id"], row["id"]))
@@ -142,7 +142,7 @@ def handle_callback(conn, cb):
     if action == "undo":
         conn.execute("UPDATE txns SET status='asked', category=NULL, answered_at=NULL WHERE id=?", (row["id"],))
         conn.commit()
-        _safe_edit(row["tg_message_id"], f"{_describe(conn, row)}\n\nAsk Mom &amp; Dad to reimburse?",
+        _safe_edit(row["tg_message_id"], f"{_describe(conn, row)}\n\nSubmit for reimbursement?",
                    _buttons(row))
         telegram.answer_callback(cb["id"])
         return

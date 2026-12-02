@@ -9,13 +9,13 @@ Watches your credit cards through Plaid. When a purchase **posts**, it sends you
 Nov 18 · Discover it ••1234
 Looks like: ⛽ Gas
 
-Ask Mom & Dad to reimburse?
+Submit for reimbursement?
 [ ⛽ Gas ] [ 🍔 Food ] [ 📦 Other ]
 [ ❌ Not reimbursable ]
 ```
 
 Tapping Gas, Food or Other adds a row (Date | Description | Category | Amount | Card) to your Excel file on OneDrive.
-Use **Other** for anything else your parents agree to cover; the merchant name goes in the Description column.
+Use **Other** for anything else that's reimbursable; the merchant name goes in the Description column.
 
 Tapping ❌ keeps it off the reimbursement sheet and gives you a "↩️ Change" button in case you mis-tapped.
 After 15 minutes the purchase is saved to a **Not Reimbursed** log (see below), and the button goes away.
@@ -65,11 +65,11 @@ Then open **http://localhost:8080**, click **Link a credit card**, pick any bank
    - Redirect URI: platform **Public client/native (mobile & desktop)**, URI `https://login.microsoftonline.com/common/oauth2/nativeclient`
 2. In the app, open **Authentication** and turn on **Allow public client flows**.
 3. Open **API permissions → Add → Microsoft Graph → Delegated** and add `Files.ReadWrite`.
-4. Copy the **Application (client) ID** into `MS_CLIENT_ID`. Set `ONEDRIVE_PATH` to where your sheet lives, for example `Documents/Parents Reimbursement.xlsx`.
+4. Copy the **Application (client) ID** into `MS_CLIENT_ID`. Set `ONEDRIVE_PATH` to where your sheet lives, for example `Documents/Reimbursements.xlsx`.
 5. Run `python onedrive_login.py`. It shows a code; enter it at microsoft.com/devicelogin on your phone.
 
 > **If Azure won't let you register an app:** this can happen with personal Outlook accounts, and Mizzou may block apps on school accounts. Set `EXCEL_MODE=local` instead.
-> The sheet then lives on the Pi, and `/sheet` in Telegram sends it to you so you can forward it to your parents.
+> The sheet then lives on the Pi, and `/sheet` in Telegram sends it to you so you can forward it to whoever reimburses you.
 
 ### 6. Match your sheet's columns
 `EXCEL_COLUMNS` says what goes in columns A, B, C, and so on. Available keys are `date, merchant, category, amount, card, note`; use `-` to leave a column blank.
@@ -105,7 +105,7 @@ On its first real sync, it only asks about the last 7 days (`INITIAL_LOOKBACK_DA
 
 ## The Not Reimbursed log
 Purchases you tap ❌ on are saved for your own records, with Date | Description | Amount | Card (`NO_COLUMNS` changes that).
-**By default this is a second sheet (tab) called "Not Reimbursed" inside the same Excel file, so your parents will see it if you send them the whole file.**
+**By default this is a second sheet (tab) called "Not Reimbursed" inside the same Excel file, so anyone you send the whole file to will see it.**
 To keep it private, put it in its own file instead by setting `NO_LOG_PATH` in `.env`, for example `NO_LOG_PATH=Documents/My Not Reimbursed.xlsx`
 (a path in your OneDrive, or a path on the Pi if `EXCEL_MODE=local`). The file is created the first time it's needed.
 Set `LOG_NOT_REIMBURSED=no` to turn the log off. Purchases you rejected before this feature existed aren't added to it.
