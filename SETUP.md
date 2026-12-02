@@ -69,4 +69,4 @@ journalctl -u reimburse -f
   ```
   Your `.env`, database and logins aren't touched by this, and an older `data.sqlite3` upgrades itself.
 - Tapped ❌ by mistake? Press **↩️ Change** within 15 minutes. After that it's in the Not Reimbursed log, so edit it there.
-- Want the Not Reimbursed log kept out of the file your parents get? Set `NO_LOG_PATH` in `.env` (see README), then restart.
+- Want the Not Reimbursed log kept out of the file you send? Set `NO_LOG_PATH` in `.env` (see README), then restart.
